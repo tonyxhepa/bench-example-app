@@ -11,7 +11,7 @@ use RuntimeException;
 class GenerateOpenCodeSolution
 {
     /** @return array{solution: string, input_tokens: ?int, output_tokens: ?int, cost_usd: float} */
-    public function handle(string $model, string $prompt): array
+    public function handle(string $model, string $prompt, string $instruction = 'Return only one SQLite SELECT query. Do not include explanations or Markdown.'): array
     {
         if (! str_starts_with($model, 'opencode/') || ! str_ends_with($model, '-free')) {
             throw new RuntimeException('Select an OpenCode free-tier model.');
@@ -21,7 +21,9 @@ class GenerateOpenCodeSolution
         File::makeDirectory($workspace, 0700);
 
         try {
-            if (! File::copy(resource_path('benchmark_opencode.json'), $workspace.'/opencode.json')) {
+            $settings = json_decode(File::get(resource_path('benchmark_opencode.json')), true, flags: JSON_THROW_ON_ERROR);
+            $settings['agents']['benchmark']['system'] = $instruction;
+            if (File::put($workspace.'/opencode.json', json_encode($settings, JSON_THROW_ON_ERROR)) === false) {
                 throw new RuntimeException('OpenCode benchmark configuration could not be loaded.');
             }
 

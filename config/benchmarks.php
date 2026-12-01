@@ -1,16 +1,25 @@
 <?php
 
 return [
+    'worker_timeout' => max(55, (int) env('BENCH_OLLAMA_TIMEOUT', 180), (int) env('BENCH_OMLX_TIMEOUT', 180), (int) env('BENCH_MTPLX_TIMEOUT', 180), (int) env('BENCH_SWE_TIMEOUT', 60)) + 80,
     'openrouter_key' => env('BENCH_OPENROUTER_KEY'),
     'opencode_binary' => env('BENCH_OPENCODE_BINARY', 'opencode'),
     'omlx_url' => env('BENCH_OMLX_URL', 'http://127.0.0.1:8000/v1'),
+    'mtplx_url' => env('BENCH_MTPLX_URL', 'http://127.0.0.1:8000/v1'),
     'omlx_key' => env('BENCH_OMLX_KEY'),
+    'mtplx_key' => env('BENCH_MTPLX_KEY'),
     'omlx_timeout' => env('BENCH_OMLX_TIMEOUT', 180),
+    'mtplx_timeout' => env('BENCH_MTPLX_TIMEOUT', 180),
     'omlx_max_tokens' => env('BENCH_OMLX_MAX_TOKENS', 4096),
+    'mtplx_max_tokens' => env('BENCH_MTPLX_MAX_TOKENS', 4096),
     'ollama_url' => env('BENCH_OLLAMA_URL', 'http://127.0.0.1:11434'),
     'ollama_timeout' => env('BENCH_OLLAMA_TIMEOUT', 180),
     'ollama_max_tokens' => env('BENCH_OLLAMA_MAX_TOKENS', 4096),
+    'python_sandbox' => env('BENCH_PYTHON_SANDBOX', PHP_OS_FAMILY === 'Darwin' ? 'native' : 'docker'),
+    'docker' => env('BENCH_DOCKER', 'docker'),
+    'python_image' => env('BENCH_PYTHON_IMAGE', 'python:3.12-alpine'),
     'python' => env('BENCH_PYTHON', 'python3'),
+    'swe_timeout' => env('BENCH_SWE_TIMEOUT', 60),
     'models' => [
         'claude' => ['name' => 'Claude Sonnet 4', 'provider' => 'OpenRouter', 'family' => 'Anthropic', 'id' => 'anthropic/claude-sonnet-4', 'input' => 3, 'output' => 15],
         'gpt' => ['name' => 'GPT-4.1', 'provider' => 'OpenRouter', 'family' => 'OpenAI', 'id' => 'openai/gpt-4.1', 'input' => 2, 'output' => 8],
@@ -21,7 +30,8 @@ return [
         'oc-nemotron' => ['name' => 'Nemotron 3.5 Lightning Free', 'provider' => 'OpenCode', 'family' => 'NVIDIA', 'id' => 'opencode/nemotron-3.5-lightning-free', 'input' => 0, 'output' => 0],
         'ollama' => ['name' => env('BENCH_OLLAMA_MODEL', 'qwen2.5-coder:7b'), 'provider' => 'Ollama', 'family' => 'Local model', 'id' => env('BENCH_OLLAMA_MODEL', 'qwen2.5-coder:7b'), 'input' => 0, 'output' => 0],
         'omlx' => ['name' => 'oMLX', 'provider' => 'oMLX', 'family' => 'Local model', 'id' => '', 'input' => 0, 'output' => 0],
-        'reference' => ['name' => 'Reference SQL', 'provider' => 'Built-in', 'family' => 'Reference runner', 'id' => 'reference-sql-v1', 'input' => 0, 'output' => 0],
+        'mtplx' => ['name' => 'MTPLX', 'provider' => 'MTPLX', 'family' => 'Local model', 'id' => '', 'input' => 0, 'output' => 0],
+        'reference' => ['name' => 'Reference solution', 'provider' => 'Built-in', 'family' => 'Reference runner', 'id' => 'reference-sql-v1', 'input' => 0, 'output' => 0],
     ],
     'schemas' => [
         'orders' => 'CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT NOT NULL, region TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL);',
@@ -30,6 +40,9 @@ return [
         'purchases' => 'CREATE TABLE purchases (id INTEGER PRIMARY KEY, customer TEXT NOT NULL, day INTEGER NOT NULL, amount INTEGER NOT NULL);',
     ],
     'tasks' => [
+        ...require __DIR__.'/benchmark_python.php',
+        ...require __DIR__.'/benchmark_swe.php',
+        ...require __DIR__.'/benchmark_advanced.php',
         'revenue' => [
             'name' => 'Revenue by region', 'level' => 'Easy', 'category' => 'Aggregation',
             'prompt' => 'Return region and total amount for paid orders only, grouped by region. Order by total descending, then region ascending.',

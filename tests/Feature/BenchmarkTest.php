@@ -27,7 +27,7 @@ test('a guest can evaluate a reference solution and inspect the individual fixtu
         ->and($run->cost_usd)->toBe(0.0);
 
     $component->set('showDetail', false)->call('navigate', 'leaderboard')->assertSee('No ranked models yet');
-})->with(['revenue', 'repeat', 'latest', 'ranking', 'coverage', 'streak', 'prerequisites', 'occupancy', 'critical_paths', 'median']);
+})->with(['revenue', 'repeat', 'latest', 'ranking', 'coverage', 'streak', 'prerequisites', 'occupancy', 'critical_paths', 'median', 'sessions', 'booking_gaps']);
 
 test('the evaluator scores incorrect results and rejects writes to fixtures', function (string $query, int $passed) {
     $results = app(EvaluateSql::class)->handle($query, config('benchmarks.tasks.revenue.solution'));
@@ -344,7 +344,7 @@ test('a local guest can score an installed oMLX chat model and inspect usage', f
         && $request->hasHeader('Authorization', 'Bearer local-test-key') && str_contains($request['messages'][1]['content'], 'CREATE TABLE bookings'));
 });
 
-test('an unavailable oMLX catalog blocks launch until refresh succeeds', function (array $payload, int $status, string $message) {
+test('an unavailable oMLX catalog blocks launch until refresh succeeds', function (mixed $payload, int $status, string $message) {
     config(['benchmarks.omlx_url' => 'http://localhost:8800', 'benchmarks.omlx_key' => null]);
     Http::preventStrayRequests();
     Http::fake([
@@ -365,6 +365,7 @@ test('an unavailable oMLX catalog blocks launch until refresh succeeds', functio
 })->with([
     'empty catalog' => [['data' => []], 200, 'No chat models found'],
     'key required' => [[], 401, 'Check BENCH_OMLX_KEY'],
+    'wrong port returns HTML' => ['<html><body>Not Found</body></html>', 404, 'returned a non-JSON response'],
 ]);
 
 test('a guest outside local development cannot discover or run oMLX models', function () {
@@ -373,4 +374,25 @@ test('a guest outside local development cannot discover or run oMLX models', fun
         ->call('launch')->assertHasErrors('model')->call('refreshOmlxModels')->assertForbidden();
     Http::assertNothingSent();
     $this->assertDatabaseCount('benchmark_runs', 0);
+});
+
+test('new SQL challenges reject plausible incomplete algorithms', function (string $task, string $candidate) {
+    $results = app(EvaluateSql::class)->handle($candidate, config('benchmarks.tasks.'.$task.'.solution'), $task);
+    expect(collect($results)->where('passed', false)->count())->toBeGreaterThan(0);
+})->with([
+    'one session per customer ignores gaps' => ['sessions', 'SELECT customer, MIN(day), MAX(day), COUNT(DISTINCT day), SUM(amount) FROM purchases GROUP BY customer ORDER BY customer'],
+    'previous end ignores nested bookings' => ['booking_gaps', 'WITH gaps AS (SELECT room, starts, LAG(ends) OVER (PARTITION BY room ORDER BY starts, id) AS prior_end FROM bookings) SELECT room, prior_end, starts, starts-prior_end FROM gaps WHERE starts > prior_end ORDER BY room, prior_end'],
+]);
+
+test('the task library and launch picker present tasks from easy to expert', function () {
+    $names = collect(['Easy', 'Medium', 'Hard', 'Expert'])
+        ->flatMap(fn (string $level) => collect(config('benchmarks.tasks'))
+            ->where('level', $level)
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
+            ->pluck('name'))
+        ->all();
+
+    Livewire::test('pages::benchmarks')
+        ->call('navigate', 'tasks')->assertSeeInOrder($names)
+        ->call('newBenchmark')->assertSeeInOrder($names);
 });

@@ -12,7 +12,7 @@
             @endforeach
         </div>
         <div class="sidebar-bottom">
-            <div class="runtime"><span class="runtime-icon"><flux:icon.command-line variant="outline"/></span><div><strong>Execution sandbox</strong><small><i></i> SQLite runtime</small></div></div>
+            <div class="runtime"><span class="runtime-icon"><flux:icon.command-line variant="outline"/></span><div><strong>Execution sandbox</strong><small><i></i> SQLite + Python + patches</small></div></div>
             <a class="account-link" href="{{ auth()->check() ? route('profile.edit') : route('login') }}"><span class="avatar">{{ auth()->user()?->initials() ?? 'G' }}</span><div><strong>{{ auth()->user()?->name ?? 'Guest workspace' }}</strong><small>{{ auth()->check() ? 'Account settings' : 'Sign in to your account' }}</small></div><flux:icon.chevron-right micro/></a>
         </div>
     </aside>
@@ -49,7 +49,7 @@
                 <section class="bench-hero">
                     <div class="hero-art" aria-hidden="true"></div>
                     <div class="hero-content">
-                        <div class="hero-context"><span></span> SQL evaluation suite</div>
+                        <div class="hero-context"><span></span> SQL + Python + patch evaluation suite</div>
                         <h1>Benchmark overview</h1>
                         <p>Measure and compare coding models across real programming tasks.</p>
                         <div class="hero-actions"><button class="bench-primary" wire:click="newBenchmark"><flux:icon.plus micro/>New benchmark</button><button class="hero-link" wire:click="navigate('tasks')">Explore tasks <flux:icon.arrow-up-right micro/></button></div>
@@ -128,11 +128,11 @@
                 @include('partials.bench-runs')
             @elseif($current === 'tasks')
                 <div class="library-grid">@foreach($tasks as $key => $item)
-                    <article class="bench-panel library-card" wire:key="task-{{ $key }}"><div class="library-icons"><span class="dialog-icon"><flux:icon.code-bracket/></span><span class="neutral-pill">{{ $item['level'] }}</span></div><small class="category">{{ $item['category'] }}</small><h2>{{ $item['name'] }}</h2><p>{{ $item['prompt'] }}</p><div class="library-footer"><span>SQLite · 4 test cases</span><button class="panel-link" wire:click="newBenchmark('{{ $key }}')">Run task <flux:icon.arrow-right micro/></button></div></article>
+                    <article class="bench-panel library-card" wire:key="task-{{ $key }}"><div class="library-icons"><span class="dialog-icon"><flux:icon.code-bracket/></span><span class="neutral-pill">{{ $item['level'] }}</span></div><small class="category">{{ $item['category'] }}</small><h2>{{ $item['name'] }}</h2><p>{{ $item['prompt'] }}</p><div class="library-footer"><span>{{ match ($item['language'] ?? 'sql') { 'python' => 'Python', 'swe' => 'Patch', default => 'SQLite' } }} · {{ $item['cases'] ?? 4 }} test cases</span><button class="panel-link" wire:click="newBenchmark('{{ $key }}')">Run task <flux:icon.arrow-right micro/></button></div></article>
                 @endforeach</div>
             @else
                 <div class="library-grid">
-                    @foreach(['OpenRouter' => ['cloud', 'Cloud', filled(config('benchmarks.openrouter_key')) ? 'Key configured' : 'Key required', 'Routes evaluations to Claude, GPT, Gemini, and DeepSeek. Set BENCH_OPENROUTER_KEY in the server environment.'], 'OpenCode' => ['command-line', 'Cloud', 'Free tier', 'Runs free models through the official OpenCode CLI. Shared provider limits apply. Configure the CLI path with BENCH_OPENCODE_BINARY.'], 'Ollama' => ['cpu-chip', 'Local', 'Local endpoint', 'Runs a downloaded model on your own hardware. Start Ollama and choose any installed model in the new benchmark dialog.'], 'oMLX' => ['cpu-chip', 'Local', 'Local endpoint', 'Choose a chat model served by oMLX on your Mac. Set BENCH_OMLX_URL to its API address and BENCH_OMLX_KEY if it requires a key.'], 'Built-in' => ['code-bracket', 'Reference', 'Available', 'Executes a known solution against the same four fixtures. Use it to verify the evaluation pipeline.']] as $provider => [$icon,$kind,$status,$description])
+                    @foreach(['OpenRouter' => ['cloud', 'Cloud', filled(config('benchmarks.openrouter_key')) ? 'Key configured' : 'Key required', 'Routes evaluations to Claude, GPT, Gemini, and DeepSeek. Set BENCH_OPENROUTER_KEY in the server environment.'], 'OpenCode' => ['command-line', 'Cloud', 'Free tier', 'Runs free models through the official OpenCode CLI. Shared provider limits apply. Configure the CLI path with BENCH_OPENCODE_BINARY.'], 'Ollama' => ['cpu-chip', 'Local', 'Local endpoint', 'Runs a downloaded model on your own hardware. Start Ollama and choose any installed model in the new benchmark dialog.'], 'oMLX' => ['cpu-chip', 'Local', 'Local endpoint', 'Choose a chat model served by oMLX on your Mac. Set BENCH_OMLX_URL to its API address and BENCH_OMLX_KEY if it requires a key.'], 'MTPLX' => ['cpu-chip', 'Local', 'Local endpoint', 'Choose a chat model served by MTPLX on your Mac. Set BENCH_MTPLX_URL to its API address and BENCH_MTPLX_KEY if it requires a key.'], 'Built-in' => ['code-bracket', 'Reference', 'Available', 'Executes a known solution against the same four fixtures. Use it to verify the evaluation pipeline.']] as $provider => [$icon,$kind,$status,$description])
                         <article class="bench-panel library-card" wire:key="provider-{{ $provider }}"><div class="library-icons"><span class="dialog-icon"><flux:icon :name="$icon"/></span><span class="neutral-pill">{{ $status }}</span></div><small class="category">{{ $kind }}</small><h2>{{ $provider }}</h2><p>{{ $description }}</p><div class="provider-models">@foreach($models as $modelItem)@if($modelItem['provider'] === $provider)<span>{{ $modelItem['name'] }}</span>@endif @endforeach</div></article>
                     @endforeach
                 </div>

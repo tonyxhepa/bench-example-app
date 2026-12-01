@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Benchmarks\ListOllamaModels;
+use App\Actions\Benchmarks\MtplxClient;
 use App\Actions\Benchmarks\OmlxClient;
 use App\Jobs\EvaluateBenchmark;
 use App\Models\BenchmarkRun;
@@ -24,6 +25,8 @@ new #[Layout('layouts::bench')] class extends Component
         'model' => 'model_name', 'runs' => 'runs', 'latency' => 'latency',
         'cost' => 'cost', 'accuracy' => 'accuracy',
     ];
+
+    private const LEVEL_ORDER = ['Easy' => 0, 'Medium' => 1, 'Hard' => 2, 'Expert' => 3];
 
     #[Url(as: 'view', history: true)]
     public string $section = 'overview';
@@ -62,6 +65,15 @@ new #[Layout('layouts::bench')] class extends Component
 
     #[Locked]
     public ?string $omlxError = null;
+
+    public string $mtplxModel = '';
+
+    /** @var list<string> */
+    #[Locked]
+    public array $mtplxModels = [];
+
+    #[Locked]
+    public ?string $mtplxError = null;
 
     public string $task = 'revenue';
 
@@ -110,6 +122,9 @@ new #[Layout('layouts::bench')] class extends Component
         if ($property === 'model' && $this->showLaunch && $this->model === 'omlx' && $this->canUseProvider('oMLX')) {
             $this->refreshOmlxModels();
         }
+        if ($property === 'model' && $this->showLaunch && $this->model === 'mtplx' && $this->canUseProvider('MTPLX')) {
+            $this->refreshMtplxModels();
+        }
         if (in_array($property, ['search', 'taskFilter', 'source', 'days'], true)) {
             $this->resetPage();
         }
@@ -124,6 +139,9 @@ new #[Layout('layouts::bench')] class extends Component
         $this->showLaunch = true;
         if ($this->model === 'omlx' && $this->canUseProvider('oMLX')) {
             $this->refreshOmlxModels();
+        }
+        if ($this->model === 'mtplx' && $this->canUseProvider('MTPLX')) {
+            $this->refreshMtplxModels();
         }
     }
 
@@ -180,13 +198,30 @@ new #[Layout('layouts::bench')] class extends Component
         }
     }
 
+    public function refreshMtplxModels(): void
+    {
+        abort_unless($this->canUseProvider('MTPLX'), 403);
+        $this->resetValidation('mtplxModel');
+        $this->mtplxError = null;
+        try {
+            $this->mtplxModels = app(MtplxClient::class)->models();
+            if (! in_array($this->mtplxModel, $this->mtplxModels, true)) {
+                $this->mtplxModel = $this->mtplxModels[0];
+            }
+        } catch (RuntimeException $failure) {
+            $this->mtplxModels = [];
+            $this->mtplxModel = '';
+            $this->mtplxError = $failure->getMessage();
+        }
+    }
+
     private function canUseProvider(string $provider): bool
     {
         if ($provider === 'Built-in' || auth()->user()?->hasVerifiedEmail()) {
             return true;
         }
 
-        return in_array($provider, ['Ollama', 'oMLX', 'OpenCode'], true) && app()->environment('local') && in_array(request()->ip(), ['127.0.0.1', '::1'], true);
+        return in_array($provider, ['Ollama', 'oMLX', 'MTPLX', 'OpenCode'], true) && app()->environment('local') && in_array(request()->ip(), ['127.0.0.1', '::1'], true);
     }
 
     public function launch(): void
@@ -219,6 +254,15 @@ new #[Layout('layouts::bench')] class extends Component
             }
             $model['id'] = $this->omlxModel;
             $model['name'] = $this->omlxModel;
+        }
+        if ($model['provider'] === 'MTPLX') {
+            if (! in_array($this->mtplxModel, $this->mtplxModels, true)) {
+                $this->addError('mtplxModel', 'Select an available MTPLX chat model.');
+
+                return;
+            }
+            $model['id'] = $this->mtplxModel;
+            $model['name'] = $this->mtplxModel;
         }
         if ($model['provider'] === 'OpenRouter' && blank(config('benchmarks.openrouter_key'))) {
             $this->addError('model', 'Set BENCH_OPENROUTER_KEY on the server to enable cloud evaluations.');
@@ -296,11 +340,17 @@ new #[Layout('layouts::bench')] class extends Component
             $builder->whereLike('model_name', '%'.$this->search.'%');
         })->latest()->latest('id');
         $section = array_key_exists($this->section, self::SECTIONS) ? $this->section : 'overview';
+        $tasks = collect(config('benchmarks.tasks'))
+            ->sortBy(fn (array $task): array => [
+                self::LEVEL_ORDER[$task['level'] ?? 'Medium'] ?? 4,
+                strtolower($task['name']),
+            ])
+            ->all();
 
         return [
             'current' => $section, 'sectionName' => self::SECTIONS[$section], 'sample' => $workspace === 'sample',
             'canUseSelection' => $this->canUseProvider(config('benchmarks.models.'.$this->model.'.provider', '')),
-            'models' => config('benchmarks.models'), 'tasks' => config('benchmarks.tasks'),
+            'models' => config('benchmarks.models'), 'tasks' => $tasks,
             'ollamaModels' => $this->ollamaModels, 'ollamaError' => $this->ollamaError,
             'sortBy' => $this->sortBy, 'sortDir' => $this->sortDir,
             'series' => $series, 'ranking' => $ranking, 'totals' => $totals,

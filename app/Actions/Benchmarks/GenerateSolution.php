@@ -9,7 +9,7 @@ use RuntimeException;
 
 class GenerateSolution
 {
-    public function __construct(private GenerateOpenCodeSolution $openCode, private OmlxClient $omlx) {}
+    public function __construct(private GenerateOpenCodeSolution $openCode, private OmlxClient $omlx, private MtplxClient $mtplx) {}
 
     /** @return array{solution: string, input_tokens: ?int, output_tokens: ?int, cost_usd: ?float} */
     public function handle(BenchmarkRun $run): array
@@ -19,23 +19,40 @@ class GenerateSolution
             return ['solution' => $task['solution'], 'input_tokens' => 0, 'output_tokens' => 0, 'cost_usd' => 0];
         }
 
-        $prompt = config('benchmarks.schemas.'.($task['table'] ?? 'orders'))."\n".$task['prompt'];
+        $language = $task['language'] ?? 'sql';
+        $python = $language === 'python';
+        $swe = $language === 'swe';
+        if ($swe) {
+            $instruction = 'Return only a unified diff patch that fixes the issue. Use --- a/path and +++ b/path headers followed by @@ hunks, and change only files from the repository. No Markdown, explanations, or shell commands.';
+            $files = [];
+            foreach ($task['repo'] as $path => $source) {
+                $files[] = "### {$path}\n{$source}";
+            }
+            $prompt = "Issue:\n{$task['prompt']}\n\nRepository:\n".implode("\n\n", $files);
+        } else {
+            $instruction = $python
+                ? 'Return only a complete Python 3 script using the standard library. Read JSON from stdin and print only the requested JSON to stdout. No Markdown or explanations.'
+                : 'Return only one SQLite SELECT query. Do not include explanations or Markdown.';
+            $prompt = ($python ? '' : config('benchmarks.schemas.'.($task['table'] ?? 'orders'))."\n").$task['prompt'];
+        }
         if ($run->provider === 'OpenCode') {
-            $response = $this->openCode->handle($run->model_id, $prompt);
-            $response['solution'] = $this->extractQuery($response['solution']);
+            $response = $this->openCode->handle($run->model_id, $prompt, $instruction);
+            $response['solution'] = $this->extractQuery($response['solution'], $python);
 
             return $response;
         }
 
         $ollama = $run->provider === 'Ollama';
         $messages = [
-            ['role' => 'system', 'content' => 'Return only one SQLite SELECT query. Do not include explanations or Markdown.'],
+            ['role' => 'system', 'content' => $instruction],
             ['role' => 'user', 'content' => $prompt],
         ];
         $client = Http::asJson()->acceptJson()->connectTimeout(4)->withoutRedirecting();
         try {
             if ($run->provider === 'oMLX') {
                 $response = $this->omlx->chat($run->model_id, $messages);
+            } elseif ($run->provider === 'MTPLX') {
+                $response = $this->mtplx->chat($run->model_id, $messages);
             } elseif ($ollama) {
                 $url = rtrim(config('benchmarks.ollama_url'), '/').'/api/chat';
                 $response = $client->timeout((int) config('benchmarks.ollama_timeout'))->post($url, [
@@ -45,7 +62,8 @@ class GenerateSolution
             } else {
                 $response = $client->timeout(55)->withToken(config('benchmarks.openrouter_key'))
                     ->post('https://openrouter.ai/api/v1/chat/completions', [
-                        'model' => $run->model_id, 'messages' => $messages, 'temperature' => 0, 'max_tokens' => 1400,
+                        'model' => $run->model_id, 'messages' => $messages, 'temperature' => 0,
+                        'max_tokens' => $swe ? 4096 : 1400,
                     ]);
             }
         } catch (ConnectionException) {
@@ -53,7 +71,9 @@ class GenerateSolution
         }
 
         if (! $response->successful() || $response->json('error')) {
-            throw new RuntimeException("{$run->provider} declined the request (HTTP {$response->status()}). Check the model, credentials, and provider quota.");
+            $detail = $response->json('error.message');
+            throw new RuntimeException("{$run->provider} declined the request (HTTP {$response->status()}). "
+                .(is_string($detail) && $detail !== '' ? mb_substr($detail, 0, 200) : 'Check the model, credentials, and provider quota.'));
         }
 
         $content = $response->json($ollama ? 'message.content' : 'choices.0.message.content');
@@ -66,12 +86,12 @@ class GenerateSolution
         }
 
         return [
-            'solution' => $this->extractQuery($content), 'input_tokens' => $input, 'output_tokens' => $output,
+            'solution' => $this->extractQuery($content, $python), 'input_tokens' => $input, 'output_tokens' => $output,
             'cost_usd' => $run->provider !== 'OpenRouter' ? 0 : (is_numeric($cost) ? (float) $cost : null),
         ];
     }
 
-    private function extractQuery(mixed $content): string
+    private function extractQuery(mixed $content, bool $python = false): string
     {
         if (! is_string($content) || trim($content) === '' || strlen($content) > 32768) {
             throw new RuntimeException('The provider returned an empty or oversized response.');
@@ -83,12 +103,12 @@ class GenerateSolution
             $query = trim($matches[1]);
         }
 
-        if (preg_match('/^\x60{3}(?:sql|sqlite)?\s*(.*?)\s*\x60{3}$/is', $query, $matches)) {
+        if (preg_match('/^\x60{3}(?:sql|sqlite|python|py|diff|patch)?\s*(.*?)\s*\x60{3}$/is', $query, $matches)) {
             $query = trim($matches[1]);
         }
 
         if ($query === '' || str_starts_with(strtolower($query), '<think>')) {
-            throw new RuntimeException('The provider returned no final SQL query.');
+            throw new RuntimeException($python ? 'The provider returned no final Python script.' : 'The provider returned no final SQL query.');
         }
 
         return $query;
